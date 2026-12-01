@@ -1,0 +1,72 @@
+SELECT ROUND(100.0 * SUM(CASE WHEN is_timely THEN 1 ELSE 0 END) / COUNT(is_timely), 1)            AS overall_timely_pct,
+       ROUND(100.0 * SUM(CASE WHEN got_any_relief THEN 1 ELSE 0 END) / COUNT(got_any_relief), 1)   AS overall_relief_pct
+FROM workspace.analytics_finance_complaints.complaints_enriched;
+
+
+WITH issue_stats AS (
+  SELECT issue,
+         COUNT(*) AS complaints,
+         COUNT(is_timely) AS closed_with_verdict,
+         ROUND(100.0 * SUM(CASE WHEN is_timely THEN 1 ELSE 0 END) / COUNT(is_timely), 1) AS timely_pct,
+         COUNT(got_any_relief) AS resolved_complaints,
+         ROUND(100.0 * SUM(CASE WHEN got_any_relief THEN 1 ELSE 0 END) / COUNT(got_any_relief), 1) AS relief_pct
+  FROM workspace.analytics_finance_complaints.complaints_enriched
+  GROUP BY issue
+  HAVING COUNT(is_timely) >= 200
+     AND COUNT(got_any_relief) >= 200
+),
+overall AS (
+  SELECT ROUND(100.0 * SUM(CASE WHEN is_timely THEN 1 ELSE 0 END) / COUNT(is_timely), 1)          AS overall_timely_pct,
+         ROUND(100.0 * SUM(CASE WHEN got_any_relief THEN 1 ELSE 0 END) / COUNT(got_any_relief), 1) AS overall_relief_pct
+  FROM workspace.analytics_finance_complaints.complaints_enriched
+)
+SELECT i.issue,
+       i.complaints,
+       i.timely_pct,
+       i.relief_pct,
+       o.overall_timely_pct,
+       o.overall_relief_pct,
+       CASE
+         WHEN i.timely_pct < o.overall_timely_pct AND i.relief_pct < o.overall_relief_pct THEN 'Fix first'
+         WHEN i.timely_pct < o.overall_timely_pct THEN 'Watch: slow responses'
+         WHEN i.relief_pct < o.overall_relief_pct THEN 'Watch: low relief'
+         ELSE 'On track'
+       END AS priority_flag
+FROM issue_stats i
+CROSS JOIN overall o
+ORDER BY i.complaints DESC
+LIMIT 15;
+
+
+WITH issue_stats AS (
+  SELECT issue,
+         COUNT(*) AS complaints,
+         ROUND(100.0 * SUM(CASE WHEN is_timely THEN 1 ELSE 0 END) / COUNT(is_timely), 1) AS timely_pct,
+         ROUND(100.0 * SUM(CASE WHEN got_any_relief THEN 1 ELSE 0 END) / COUNT(got_any_relief), 1) AS relief_pct
+  FROM workspace.analytics_finance_complaints.complaints_enriched
+  GROUP BY issue
+  HAVING COUNT(is_timely) >= 200
+     AND COUNT(got_any_relief) >= 200
+),
+overall AS (
+  SELECT ROUND(100.0 * SUM(CASE WHEN is_timely THEN 1 ELSE 0 END) / COUNT(is_timely), 1)          AS overall_timely_pct,
+         ROUND(100.0 * SUM(CASE WHEN got_any_relief THEN 1 ELSE 0 END) / COUNT(got_any_relief), 1) AS overall_relief_pct
+  FROM workspace.analytics_finance_complaints.complaints_enriched
+),
+flagged AS (
+  SELECT i.issue, i.complaints,
+         CASE
+           WHEN i.timely_pct < o.overall_timely_pct AND i.relief_pct < o.overall_relief_pct THEN 'Fix first'
+           WHEN i.timely_pct < o.overall_timely_pct THEN 'Watch: slow responses'
+           WHEN i.relief_pct < o.overall_relief_pct THEN 'Watch: low relief'
+           ELSE 'On track'
+         END AS priority_flag
+  FROM issue_stats i
+  CROSS JOIN overall o
+)
+SELECT priority_flag,
+       COUNT(*) AS issues,
+       SUM(complaints) AS complaints
+FROM flagged
+GROUP BY priority_flag
+ORDER BY complaints DESC;
